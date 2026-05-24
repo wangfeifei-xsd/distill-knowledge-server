@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, PlainTextResponse
@@ -9,6 +10,19 @@ from app.config import get_settings
 from app.services import task_store
 
 router = APIRouter(prefix="/api/v1/tasks", tags=["output"])
+
+
+def _content_disposition(filename: str) -> str:
+    """构造 RFC 5987 兼容的 Content-Disposition 头，避免非 ASCII 文件名触发 500。
+
+    HTTP 响应头要求 latin-1 可编码；直接把含中文的文件名塞进 filename="..."
+    会让 Starlette 在写出响应时抛 UnicodeEncodeError，前端表现为 Internal Server Error。
+    与 Starlette FileResponse 的实现一致：仅在文件名含非 ASCII 时使用 filename*。
+    """
+    quoted = quote(filename)
+    if quoted == filename:
+        return f'attachment; filename="{filename}"'
+    return f"attachment; filename*=utf-8''{quoted}"
 
 
 @router.get("/{task_id}/output")
@@ -41,7 +55,7 @@ async def download_output(task_id: str):
     return StreamingResponse(
         buf,
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{stem}_output.zip"'},
+        headers={"Content-Disposition": _content_disposition(f"{stem}_output.zip")},
     )
 
 
